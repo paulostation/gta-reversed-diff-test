@@ -61,9 +61,32 @@ if [ -d /src/gta-reversed/.git ]; then
     HAVE_SHA="$(cat "${WORK_DIR}/.base-sha" 2>/dev/null || echo none)"
 
     if [ "${HAVE_SHA}" = "none" ]; then
-        echo "WARNING: ${WORK_DIR}/.base-sha is missing -- cannot confirm which" >&2
-        echo "         revision this build tree was built from. Run a full build" >&2
-        echo "         (docker-build.sh build) to establish it." >&2
+        # REFUSE, don't warn. A missing .base-sha is not a weaker signal than a
+        # mismatched one -- it is usually worse, because it means the build tree
+        # itself is gone or was never established. WORK_DIR lives under /tmp, so
+        # any cleanup sweep, tmpfs or reboot takes the whole
+        #   revision + rename + 12 ordered patches
+        # pipeline with it, and this script cannot replay that.
+        #
+        # Measured 2026-12-07: /tmp was cleared, .base-sha was missing, this
+        # branch printed its warning and PROCEEDED. The relink produced an ASI
+        # that faulted writing to 0x30 inside the null d3d9.dll during
+        # rsRWINITIALIZE, before any test ran -- so no results file was written
+        # at all, which reads as "the tests did not run" rather than "the build
+        # is junk". Three runs and a container reboot were spent on it.
+        echo "FATAL: ${WORK_DIR}/.base-sha is missing -- there is no usable build" >&2
+        echo "       tree to relink against (WORK_DIR lives under /tmp and is" >&2
+        echo "       lost on cleanup or reboot)." >&2
+        echo "" >&2
+        echo "This script only rebuilds tests. Establish the tree with the full" >&2
+        echo "pipeline first:" >&2
+        echo "" >&2
+        echo "    ./scripts/docker-build.sh build" >&2
+        echo "" >&2
+        echo "Refusing rather than warning: relinking against a missing tree" >&2
+        echo "produces an ASI that crashes before any test runs, and the empty" >&2
+        echo "results file looks like a harness fault instead of a bad build." >&2
+        exit 1
     elif [ "${WANT_SHA}" = "unknown" ]; then
         echo "WARNING: cannot resolve ${WANT_REV} in /src/gta-reversed; skipping" >&2
         echo "         the revision check." >&2

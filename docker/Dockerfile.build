@@ -34,8 +34,31 @@ WORKDIR /opt
 RUN git clone https://github.com/mstorsjo/msvc-wine.git
 
 # Download MSVC Build Tools + Windows SDK
+#
+# MSVC_VERSION IS PINNED, AND MUST STAY PINNED.
+#
+# vsdownload.py with no --msvc-version fetches whatever is newest. That makes
+# the image non-reproducible: the same Dockerfile built months apart yields a
+# different compiler, and this project's source does not compile under all of
+# them.
+#
+# Measured 2026-12-07: a from-scratch image rebuild pulled 14.52.37025 instead
+# of the 14.51.36231 every working build had used, and the build failed with
+# errors in UPSTREAM code, nothing local:
+#
+#   include\span(465): error C2036: 'CAnimBlendNode *const ': unknown size
+#     (std::span<CAnimBlendNode, 4294967295> from AnimBlendAssociation.h:220)
+#   game_sa/Entity/Entity.h(139-144): error C3779: 'CEntity::GetType':
+#     a function that returns 'auto' cannot be used before it is defined
+#
+# The rebuild was itself forced because /tmp (and with it the build tree) had
+# been cleared, so an unpinned toolchain turns "lost the build tree" into
+# "cannot build at all". Raise this deliberately, with a build to prove it,
+# never incidentally.
+ARG MSVC_VERSION=14.51.36231
 RUN cd /opt/msvc-wine && \
     python3 vsdownload.py --accept-license \
+        --msvc-version "${MSVC_VERSION}" \
         --dest /opt/msvc \
         --cache /tmp/msvc-cache && \
     rm -rf /tmp/msvc-cache
