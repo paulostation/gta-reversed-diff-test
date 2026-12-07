@@ -8,6 +8,7 @@ set -euo pipefail
 #   ./scripts/docker-build.sh test         # Build image + run toolchain tests
 #   ./scripts/docker-build.sh build        # Build image + full build gta-reversed
 #   ./scripts/docker-build.sh build-tests  # Incremental rebuild (tests/stubs only, ~30s)
+#   ./scripts/docker-build.sh null-d3d9    # Rebuild the null D3D9 stub the harness loads
 #   ./scripts/docker-build.sh shell        # Build image + interactive shell
 
 cd "$(dirname "$0")/.."
@@ -56,6 +57,21 @@ case "${ACTION}" in
             -v conan-cache:/root/.conan2 \
             ${IMAGE_NAME} /scripts/build.sh
         ;;
+    null-d3d9)
+        # The null D3D9 stub the headless harness loads in place of the real
+        # d3d9.dll. It had NO subcommand until 2026-12-07, so nothing in the
+        # normal flow ever rebuilt it: build-output/d3d9.dll sat at its
+        # 2026-08-10 build for months while the ASI beside it was rebuilt
+        # repeatedly, leaving the two compiled by different MSVC versions. That
+        # is not a supported combination and not one anybody chose; it just
+        # persisted because the script existed and was unreachable.
+        echo ""
+        echo "=== Building null d3d9.dll ==="
+        docker run --rm ${FULL_BUILD_MOUNTS} \
+            -v ${PROJECT_ROOT}/null_d3d9:/src/null_d3d9:ro \
+            -v ${PROJECT_ROOT}/scripts/build-null-d3d9.sh:/scripts/build-null-d3d9.sh:ro \
+            ${IMAGE_NAME} bash /scripts/build-null-d3d9.sh
+        ;;
     build-tests)
         echo ""
         echo "=== Building gta-reversed (incremental — tests only) ==="
@@ -72,7 +88,7 @@ case "${ACTION}" in
         ;;
     *)
         echo "Unknown action: ${ACTION}"
-        echo "Usage: $0 [test|build|build-tests|shell]"
+        echo "Usage: $0 [test|build|build-tests|null-d3d9|shell]"
         exit 1
         ;;
 esac
