@@ -345,26 +345,26 @@ GAME_DIFF_TEST(CCarCtrl, ChoosePoliceCarModel_WantedDriven) {
     // fallthrough, which is the state it was in when it first looked green.
     EXPECT_GT(enforcerOrig, 0);
 
-    // (Census scaffold removed: the coverage question is answered. The run of
-    // 2026-08-15 recorded compared=9600 mismatch=0 nondefault=4280
-    // enforcer=1080 fbi=1600 army=1600 distinct=3 with all seven cop models
-    // loaded -- all three special-cop arms exercised, no divergence. The
-    // EXPECT_GT guards below are what keep that true on future runs.)
+    // Coverage census. This used to be a temporary RecordFailure scaffold that
+    // made the test RED on purpose for one run so the numbers could be read,
+    // then deleted -- printf does not reach game_test_results.txt. RECORD_INFO
+    // is the permanent channel for exactly this, so the census now survives in
+    // a PASSING run and every future green carries its own evidence.
+    RECORD_INFO("compared=%d mismatch=%d nondefault=%d enforcer=%d fbi=%d "
+                "army=%d distinct=%d",
+                compared, mismatches, nonDefaultOrig,
+                enforcerOrig, fbiOrig, armyOrig, distinctOrig);
 
-    // Diagnostic, not an assertion. When nonDefaultOrig fires, the question is
-    // always "did the models arrive?", and a bare assertion failure cannot say.
-    // The bike run lost an iteration to exactly this before the census existed.
-    printf("[ChoosePoliceCarModel] compared=%d mismatch=%d nondefault=%d "
-           "enforcer=%d fbi=%d army=%d distinct=%d\n",
-           compared, mismatches, nonDefaultOrig,
-           enforcerOrig, fbiOrig, armyOrig, distinctOrig);
-    printf("[ChoosePoliceCarModel] loaded: swat=%d fbiped=%d armyped=%d "
-           "enforcer=%d rhino=%d barracks=%d fbiranch=%d\n",
-           (int)CStreaming::IsModelLoaded(MODEL_SWAT),
-           (int)CStreaming::IsModelLoaded(MODEL_FBI),
-           (int)CStreaming::IsModelLoaded(MODEL_ARMY),
-           (int)CStreaming::IsModelLoaded(MODEL_ENFORCER),
-           (int)CStreaming::IsModelLoaded(MODEL_RHINO),
-           (int)CStreaming::IsModelLoaded(MODEL_BARRACKS),
-           (int)CStreaming::IsModelLoaded(MODEL_FBIRANCH));
+    // Reported unconditionally, not just on failure: when a guard above does
+    // fire, the first question is always "did the models arrive?", and a bare
+    // assertion failure cannot say. The bike run lost an iteration to this.
+    RECORD_INFO("loaded swat=%d fbiped=%d armyped=%d enforcer=%d rhino=%d "
+                "barracks=%d fbiranch=%d",
+                (int)CStreaming::IsModelLoaded(MODEL_SWAT),
+                (int)CStreaming::IsModelLoaded(MODEL_FBI),
+                (int)CStreaming::IsModelLoaded(MODEL_ARMY),
+                (int)CStreaming::IsModelLoaded(MODEL_ENFORCER),
+                (int)CStreaming::IsModelLoaded(MODEL_RHINO),
+                (int)CStreaming::IsModelLoaded(MODEL_BARRACKS),
+                (int)CStreaming::IsModelLoaded(MODEL_FBIRANCH));
 }
