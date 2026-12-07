@@ -14,7 +14,7 @@ set -euo pipefail
 #   docker run --rm \
 #       -v ./GTASA:/game:ro \
 #       -v ./build-output:/build:ro \
-#       -v ./gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro \
+#       -v ./gamebin/gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro \
 #       -v ./scripts:/scripts:ro \
 #       -v ./configs:/configs:ro \
 #       gta-reversed-build /scripts/run-differential-test.sh
@@ -32,7 +32,10 @@ BASELINE_RUNS="${BASELINE_RUNS:-3}"
 
 export WINEPREFIX
 export WINEARCH=win32
-export WINEDLLOVERRIDES="d3d9=n"
+# d3d9   -> the null D3D9 stub (headless, no GPU)
+# winmm  -> Ultimate ASI Loader, which loads gta_reversed.asi. See setup-wine-prefix.sh.
+# dinput8-> kept for a retail exe, which does import it. Harmless when unused.
+export WINEDLLOVERRIDES="d3d9=n;dinput8=n,b;winmm=n,b"
 export WINEDEBUG=-all
 
 # ---------------------------------------------------------------------------
@@ -61,6 +64,27 @@ setup_game_dir() {
         [ -f "${VCRT_DIR}/${dll}" ] && cp -f "${VCRT_DIR}/${dll}" "$GAMEDIR/" && cp -f "${VCRT_DIR}/${dll}" "$SYS32/"
     done
     [ -f "${UCRT_DIR}/ucrtbase.dll" ] && cp -f "${UCRT_DIR}/ucrtbase.dll" "$GAMEDIR/" && cp -f "${UCRT_DIR}/ucrtbase.dll" "$SYS32/"
+
+    # Preflight. run-headless.sh warns about a missing ASI loader; this
+    # script had no check at all. Fail loudly instead: without either file
+    # the game still launches and the comparison passes while proving
+    # nothing -- the same vacuous-pass failure the SpeedFX test exists to
+    # eliminate, one level down in the stack.
+    local missing=0
+    # winmm.dll IS the ASI loader here -- see the WINEDLLOVERRIDES comment.
+    [ -f "$GAMEDIR/winmm.dll" ]         || { echo "FATAL: ASI loader (winmm.dll) missing from $GAMEDIR" >&2; missing=1; }
+    [ -f "$GAMEDIR/gta_reversed.asi" ]  || { echo "FATAL: gta_reversed.asi missing from $GAMEDIR" >&2; missing=1; }
+    [ -f "$GAMEDIR/d3d9.dll" ]          || { echo "FATAL: null d3d9.dll stub missing from $GAMEDIR" >&2; missing=1; }
+    [ "$missing" -eq 0 ] || exit 1
+
+    # UAL scans BOTH the game root and scripts/. Two copies load at different
+    # base addresses and one is unloaded while still referenced -- observed as
+    # "Unhandled page fault on read access to 7404A3D6" on 2026-08-12, inside
+    # the scripts/ copy at 0x74000000. Keep exactly one.
+    if [ -f "$GAMEDIR/scripts/gta_reversed.asi" ]; then
+        echo "WARN: duplicate ASI in $GAMEDIR/scripts/ -- removing (crashes the loader)" >&2
+        rm -f "$GAMEDIR/scripts/gta_reversed.asi"
+    fi
 }
 
 start_xvfb() {
@@ -96,8 +120,13 @@ run_game() {
     # the game gets past startup dialogs.  All other reversed hooks are disabled
     # by default; the diff test harness selectively re-enables categories to test.
     cd "$GAMEDIR"
+    # Wine reports DLL override resolution and load failures on stderr.
+    # This was 2>/dev/null, which discarded the ASI-loader diagnosis at the
+    # moment it was produced. Keep it on disk instead.
+    #   WINEDEBUG=+loaddll  to trace every DLL resolution (verbose).
     timeout "$GAME_TIMEOUT" wine gta_sa.exe \
-        --unhook-except=Global/CLoadingScreen 2>/dev/null || true
+        --unhook-except=Global/CLoadingScreen \
+        >"${RESULTS_DIR}/${run_name}.wine.log" 2>&1 || true
     wineserver -k 2>/dev/null || true
 
     # Copy result from Wine filesystem to Unix results dir

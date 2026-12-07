@@ -31,10 +31,75 @@ if grep -q '^[[:space:]]*set(CMAKE_GENERATOR_PLATFORM Win32)' "${WORK_DIR}/CMake
         "${WORK_DIR}/CMakeLists.txt"
 fi
 
+# ---- Refuse to run against a build tree built from a different revision ----
+#
+# This script is the FAST path: it copies headless_stubs/ into an existing build
+# tree and relinks. It deliberately does NOT touch gta-reversed/source, because
+# the build tree is not a copy of the source -- it is
+#
+#     revision + Audio/hardware->Hardware rename + 12 ordered patches + candidate
+#
+# and only replaying that pipeline reproduces it. build.sh owns that; this
+# script must not try.
+#
+# An earlier version of this script DID try, and the failure is why the guard
+# exists. It walked the source tree and skipped files named in patches/*.patch.
+# `find` yields "Audio/hardware/AEAudioHardware.cpp"; the patch list says
+# "Audio/Hardware/AEAudioHardware.cpp". The exact-match skip missed, and cp
+# wrote THROUGH the lowercase symlink build.sh leaves behind -- replacing the
+# patched file with pristine source. 01-headless-wine-runtime.patch's audio
+# changes were reverted and the game null-derefed at 0x4DD5A3 in
+# CAEFrontendAudioEntity. Every run afterwards produced no results at all, which
+# read as "the tests did not run" rather than "the tree is corrupt".
+#
+# So: detect the mismatch and STOP, rather than silently building the wrong
+# thing. Comparing revisions is cheap; being wrong about them costs an
+# afternoon.
+if [ -d /src/gta-reversed/.git ]; then
+    WANT_REV="${DIFFTEST_BASE_REV:-HEAD}"
+    WANT_SHA="$(git -C /src/gta-reversed rev-parse "${WANT_REV}" 2>/dev/null || echo unknown)"
+    HAVE_SHA="$(cat "${WORK_DIR}/.base-sha" 2>/dev/null || echo none)"
+
+    if [ "${HAVE_SHA}" = "none" ]; then
+        echo "WARNING: ${WORK_DIR}/.base-sha is missing -- cannot confirm which" >&2
+        echo "         revision this build tree was built from. Run a full build" >&2
+        echo "         (docker-build.sh build) to establish it." >&2
+    elif [ "${WANT_SHA}" = "unknown" ]; then
+        echo "WARNING: cannot resolve ${WANT_REV} in /src/gta-reversed; skipping" >&2
+        echo "         the revision check." >&2
+    elif [ "${WANT_SHA}" != "${HAVE_SHA}" ]; then
+        echo "FATAL: build tree was built from a different revision." >&2
+        echo "  build tree : ${HAVE_SHA}" >&2
+        echo "  source     : ${WANT_SHA}  (${WANT_REV})" >&2
+        echo "" >&2
+        echo "This script only rebuilds tests. Game-source changes need the full" >&2
+        echo "pipeline (rename + ordered patches + candidate):" >&2
+        echo "" >&2
+        echo "    ./scripts/docker-build.sh build" >&2
+        echo "" >&2
+        echo "Refusing to build a tree that does not match the source, because" >&2
+        echo "the result would look like a working build and would not be one." >&2
+        exit 1
+    else
+        echo "Base revision: ${HAVE_SHA} (matches source)"
+    fi
+
+    # A dirty source tree is not fatal -- the candidate under test is usually an
+    # uncommitted edit -- but it does mean .base-sha alone no longer describes
+    # what is being built, so name the files.
+    DIRTY="$(git -C /src/gta-reversed status --porcelain -- source 2>/dev/null | head -10)"
+    if [ -n "${DIRTY}" ]; then
+        echo "Source tree has uncommitted changes (NOT in this build tree unless"
+        echo "a full build was run since):"
+        echo "${DIRTY}" | sed 's/^/  /'
+    fi
+fi
+
 # ---- Copy changed test/stub files ----
 CHANGED=0
 NEEDS_RECONFIGURE=0
 for src in /src/headless_stubs/headless_render_stubs.cpp \
+           /src/headless_stubs/world_sampler.cpp \
            /src/headless_stubs/soak_test.cpp \
            /src/headless_stubs/differential_test.cpp \
            /src/headless_stubs/game_tests.cpp \

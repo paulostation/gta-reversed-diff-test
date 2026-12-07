@@ -22,7 +22,10 @@ TIMEOUT="${TIMEOUT:-60}"
 
 export WINEPREFIX
 export WINEARCH=win32
-export WINEDEBUG=-all
+# Default to silent, but let the caller override for diagnostics
+# (e.g. WINEDEBUG=+loaddll to capture module load addresses, which is
+# what resolve-crash.py needs to turn a crash address into a symbol).
+export WINEDEBUG="${WINEDEBUG:--all}"
 
 echo "=== Phase 2: Headless Game Bootstrap ==="
 echo "Game data:  ${GAME_DATA}"
@@ -56,6 +59,34 @@ fi
 # Copy game binary
 cp -f "${GAME_EXE}" "${GAMEDIR}/gta_sa.exe"
 
+# Install a save game, if one is provided.
+#
+# Without this the game starts a new story: CJ in the Ganton alley with ZERO
+# vehicles and one ped (himself) -- measured, see world_sampler. Whole classes
+# of test are unreachable in that scene because the entities they need do not
+# exist. A save past the intro gives ambient traffic.
+#
+# The path is the Windows-side "GTA San Andreas User Files" folder. wineboot
+# creates the user tree at runtime, so this must run during staging.
+if [ -n "${SAVE_GAME:-}" ] && [ -f "${SAVE_GAME}" ]; then
+    SAVE_DIR="${WINEPREFIX}/drive_c/users/${USER:-root}/Documents/GTA San Andreas User Files"
+    mkdir -p "${SAVE_DIR}"
+    # Slot 1. SaveGameToLoad=-1 means "first available", so slot 1 is what gets
+    # picked; naming it anything else silently loads nothing.
+    cp -f "${SAVE_GAME}" "${SAVE_DIR}/GTASAsf1.b"
+    # Also stage into C:\saves, which configs/gta-reversed.ini points
+    # SaveDirectoryPath at. Belt and braces: if SHGetFolderPathW resolves
+    # somewhere other than users/root/Documents under Wine, the Documents copy
+    # above is invisible and only this one is found.
+    mkdir -p "${WINEPREFIX}/drive_c/saves"
+    cp -f "${SAVE_GAME}" "${WINEPREFIX}/drive_c/saves/GTASAsf1.b"
+    echo "Also staged to C:\saves/GTASAsf1.b"
+    echo "Installed save game: $(basename "${SAVE_GAME}") -> ${SAVE_DIR}/GTASAsf1.b"
+    ls -la "${SAVE_DIR}/"
+else
+    echo "No SAVE_GAME set -- starting a NEW GAME (empty world: 0 vehicles, 1 ped)."
+fi
+
 # Copy our build artifacts
 echo "Installing build artifacts..."
 cp -f "${BUILD_DIR}/gta_reversed.asi" "${GAMEDIR}/gta_reversed.asi"
@@ -79,9 +110,10 @@ if [ -f "${UCRT_DIR}/ucrtbase.dll" ]; then
     cp -f "${UCRT_DIR}/ucrtbase.dll" "${SYS32}/"
 fi
 
-# Ensure ASI loader is present (dinput8.dll from game data)
-if [ ! -f "${GAMEDIR}/dinput8.dll" ]; then
-    echo "WARNING: dinput8.dll (ASI loader) not found in game directory!"
+# Ensure ASI loader is present (winmm.dll -- see setup-wine-prefix.sh for why
+# it is winmm and not dinput8 on this compact exe)
+if [ ! -f "${GAMEDIR}/winmm.dll" ]; then
+    echo "WARNING: winmm.dll (ASI loader) not found in game directory!"
     echo "The ASI loader must be present for gta_reversed.asi to load."
 fi
 
@@ -89,7 +121,7 @@ fi
 cp -f /configs/gta-reversed.ini "${GAMEDIR}/gta-reversed.ini"
 
 echo "Game directory assembled at ${GAMEDIR}"
-ls -la "${GAMEDIR}/gta_sa.exe" "${GAMEDIR}/gta_reversed.asi" "${GAMEDIR}/d3d9.dll" "${GAMEDIR}/dinput8.dll" 2>/dev/null
+ls -la "${GAMEDIR}/gta_sa.exe" "${GAMEDIR}/gta_reversed.asi" "${GAMEDIR}/d3d9.dll" "${GAMEDIR}/winmm.dll" 2>/dev/null
 
 # ---- Step 3: Start virtual display ----
 echo ""

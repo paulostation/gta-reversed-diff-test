@@ -52,6 +52,60 @@ conan install . \
     --profile "${CONAN_PROFILE}"
 
 # ---- Step 2b: Apply source patches ----
+# ---- Record what we are building FROM ----
+#
+# The clone is unpinned, so the base commit is whatever upstream master was at
+# clone time. Two builds days apart can differ for reasons that have nothing to
+# do with the candidate, and nothing recorded which was which. Write it where
+# the caller can read it back.
+BASE_SHA="$(git -C "${WORK_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)"
+echo "  Base commit: ${BASE_SHA}"
+echo "${BASE_SHA}" > "${WORK_DIR}/.base-sha"
+
+# Snapshot .orig files that exist BEFORE patching. This project's source
+# carries hand-made backups (see check_patch_residue), so only ones created
+# during patching are evidence of a fuzzy apply.
+PRE_PATCH_ORIG="$(mktemp)"
+find "${WORK_DIR}" -name '*.orig' 2>/dev/null | sort > "${PRE_PATCH_ORIG}"
+
+# ---- Verify the patches actually landed ----
+#
+# `set -e` already aborts on a git apply that FAILS. What it does not catch is
+# a patch that partially applies: git apply can leave *.rej hunks behind, and
+# `patch` leaves *.orig, while the build carries on and compiles a tree that is
+# only half-patched. That is indistinguishable from a healthy build downstream
+# -- and on 2026-08-12 a half-correct tree cost an afternoon of testing the
+# wrong code.
+#
+# *.rej is unambiguous: a rejected hunk is always a failure.
+#
+# *.orig is NOT: this project's own source carries hand-made .orig backups
+# (PostEffects.cpp.orig and two DebugModules, created 2026-08-10 while editing),
+# which the source sync legitimately copies in. So only .orig files that appear
+# DURING patching are treated as evidence; the pre-existing ones are recorded
+# before the first patch and subtracted.
+check_patch_residue() {
+    local phase="$1"
+    local rej
+    rej=$(find "${WORK_DIR}" -name '*.rej' 2>/dev/null || true)
+    if [ -n "$rej" ]; then
+        echo "FATAL: rejected patch hunks after ${phase}:" >&2
+        echo "$rej" >&2
+        echo "The tree is only partially patched. Refusing to build it." >&2
+        exit 1
+    fi
+
+    local new_orig
+    new_orig=$(comm -13 "${PRE_PATCH_ORIG}" \
+        <(find "${WORK_DIR}" -name '*.orig' 2>/dev/null | sort) 2>/dev/null || true)
+    if [ -n "$new_orig" ]; then
+        echo "FATAL: patching created .orig backups after ${phase}:" >&2
+        echo "$new_orig" >&2
+        echo "A patch applied with fuzz or fell back to patch(1). Refusing to build." >&2
+        exit 1
+    fi
+}
+
 echo ""
 echo "--- Applying source patches ---"
 
@@ -66,6 +120,8 @@ git apply /src/patches/09-tls-elimination.patch
 echo "  Applied 09-tls-elimination.patch (General.h thread_local, MemoryMgr operator new/delete)"
 git apply /src/patches/12-fix-int-rng-reciprocal.patch
 echo "  Applied 12-fix-int-rng-reciprocal.patch (GetRandomNumberInRange<int>: use RAND_MAX_INT_RECIPROCAL)"
+
+check_patch_residue "static patches"
 
 # Fix case-sensitivity mismatches: CMakeLists.txt uses TitleCase but actual dirs are lowercase
 echo "--- Fixing case-sensitive directory names ---"
@@ -129,11 +185,14 @@ if [ -f "/src/headless_stubs/headless_render_stubs.cpp" ]; then
         fi
     done
 
+    check_patch_residue "headless patches"
+
     # Inject soak test (Phase 4)
     if [ -f "/src/headless_stubs/soak_test.cpp" ]; then
         echo "--- Injecting soak test ---"
         cp /src/headless_stubs/soak_test.cpp "${WORK_DIR}/source/soak_test.cpp"
-        sed -i 's|list(APPEND SOURCE_FILES_LIST headless_render_stubs.cpp)|list(APPEND SOURCE_FILES_LIST headless_render_stubs.cpp)\nlist(APPEND SOURCE_FILES_LIST soak_test.cpp)|' \
+        cp /src/headless_stubs/world_sampler.cpp "${WORK_DIR}/source/world_sampler.cpp"
+        sed -i 's|list(APPEND SOURCE_FILES_LIST headless_render_stubs.cpp)|list(APPEND SOURCE_FILES_LIST headless_render_stubs.cpp)\nlist(APPEND SOURCE_FILES_LIST soak_test.cpp)\nlist(APPEND SOURCE_FILES_LIST world_sampler.cpp)|' \
             "${WORK_DIR}/source/CMakeLists.txt"
     fi
 

@@ -67,6 +67,7 @@ static clock_t s_wallStart    = 0;
 // Forward declarations
 extern void DiffTestOnFrame();         // differential_test.cpp
 extern void GameTestRunnerOnFrame();   // game_tests.cpp
+extern void WorldSamplerOnFrame();     // world_sampler.cpp
 
 void SoakTestOnFrame() {
     // Dispatch to test harnesses based on environment variables
@@ -83,6 +84,10 @@ void SoakTestOnFrame() {
             OutputDebugStringA("[SoakTest] GAME_TEST_ENABLE set, dispatching to GameTestRunnerOnFrame\n");
         }
     }
+    // Sample first: this observes the WORLD, so it must run whichever harness
+    // is active (or none). It is a no-op unless WORLD_SAMPLE_ENABLE is set.
+    WorldSamplerOnFrame();
+
     if (s_isDiffTest) {
         DiffTestOnFrame();
         return;

@@ -42,7 +42,7 @@ if [ "${1:-}" = "test" ]; then
     docker run --rm \
         -v "${PROJECT_ROOT}/GTASA:/game:ro" \
         -v "${PROJECT_ROOT}/build-output:/build:ro" \
-        -v "${PROJECT_ROOT}/gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro" \
+        -v "${PROJECT_ROOT}/gamebin/gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro" \
         -v "${PROJECT_ROOT}/scripts:/scripts:ro" \
         -v "${PROJECT_ROOT}/configs:/configs:ro" \
         -v "${LOGS_DIR}:/tmp/wine-logs" \
@@ -75,7 +75,7 @@ echo "=== Running headless GTA:SA (timeout=${TIMEOUT}s) ==="
 docker run --rm \
     -v "${PROJECT_ROOT}/GTASA:/game:ro" \
     -v "${PROJECT_ROOT}/build-output:/build:ro" \
-    -v "${PROJECT_ROOT}/gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro" \
+    -v "${PROJECT_ROOT}/gamebin/gta_sa_compact.exe:/gamebin/gta_sa_compact.exe:ro" \
     -v "${PROJECT_ROOT}/scripts:/scripts:ro" \
     -v "${PROJECT_ROOT}/configs:/configs:ro" \
     -v "${LOGS_DIR}:/tmp/wine-logs" \

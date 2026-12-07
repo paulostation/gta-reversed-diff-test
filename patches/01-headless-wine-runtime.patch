@@ -1,19 +1,55 @@
 diff --git a/source/app/platform/win/WinMain.cpp b/source/app/platform/win/WinMain.cpp
-index b2333cc..efb9d65 100644
+index b2333cc..07b12eb 100644
 --- a/source/app/platform/win/WinMain.cpp
 +++ b/source/app/platform/win/WinMain.cpp
-@@ -253,6 +253,10 @@ bool ProcessGameLogic(INT nCmdShow) {
+@@ -253,6 +253,46 @@ bool ProcessGameLogic(INT nCmdShow) {
          break;
      }
      case GAME_STATE_FRONTEND_IDLE: { // 0x748CB2
 +#ifdef NOTSA_HEADLESS
++        // The frontend is skipped below, and the save-load block further down
++        // goes with it -- so a headless run could only ever start a NEW GAME.
++        // That is why the world held 0 vehicles and the bike arms of
++        // CCarCtrl::GetNewVehicleDependingOnCarModel were unreachable.
++        //
++        // No-op unless the ini asks for a slot: SaveGameToLoad defaults to -2
++        // ("don't load"), which makes ShouldLoadSaveGame() false.
++        if (g_FastLoaderConfig.ShouldLoadSaveGame()) {
++            g_FastLoaderConfig.StartGame(g_FastLoaderConfig.SaveGameToLoad);
++            g_FastLoaderConfig.TriedLoadingSaveGame = true;
++
++            // StartGame -> SimulateGameLoad only sets m_nCurrentScreen and
++            // m_CurrentlyLoading; the FRONTEND normally services that state via
++            // ProcessFileActions, and this headless branch skips the frontend.
++            // Call it directly -- it touches no window, no rendering and no
++            // input, only CheckSlotDataValid and some flags.
++            //
++            // Twice: the method toggles m_CurrentlyLoading rather than acting
++            // on it, so the first call arms it and the second performs the
++            // load. The frontend gets there once per frame; we do not.
++            FrontEndMenuManager.ProcessFileActions();
++            FrontEndMenuManager.ProcessFileActions();
++
++            {   // saveprobe 6: did the load actually arm? m_bLoadingData is
++                // what MainLoop (WinMain.cpp:335) keys off to call
++                // InitialiseWhenRestarting -> RestoreForStartLoad.
++                FILE* _p = fopen("C:\\saveprobe.log", "a");
++                if (_p) {
++                    fprintf(_p, "[6] after ProcessFileActions: m_bLoadingData=%d screen=%d slot=%d\n",
++                            (int)FrontEndMenuManager.m_bLoadingData,
++                            (int)FrontEndMenuManager.m_nCurrentScreen,
++                            (int)FrontEndMenuManager.m_SelectedSlot);
++                    fclose(_p);
++                }
++            }
++        }
 +        ChangeGameStateTo(GAME_STATE_LOADING_STARTED);
 +        break;
 +#endif
          WINDOWPLACEMENT wndpl{ .length = sizeof(WINDOWPLACEMENT) };
          VERIFY(GetWindowPlacement(PSGLOBAL(window), &wndpl));
          if (g_FastLoaderConfig.ShouldLoadSaveGame()) {
-@@ -369,7 +373,13 @@ INT WINAPI NOTSA_WinMain(HINSTANCE instance, HINSTANCE hPrevInstance, LPSTR cmdL
+@@ -369,7 +409,13 @@ INT WINAPI NOTSA_WinMain(HINSTANCE instance, HINSTANCE hPrevInstance, LPSTR cmdL
      }
  
  #ifdef NOTSA_USE_SDL3
@@ -250,7 +286,7 @@ index bd1f68f..3ceacab 100644
 +    // 0x5BB9F0(eventIndices, eventNamesFile) — __stdcall, ret 8
 +    typedef void (__stdcall *fn_LoadIndices)(int32* indices, const char* file);
 +    auto pLoadIndices = (fn_LoadIndices)0x5BB9F0;
-+    pLoadIndices(m_EventIndices, (const char*)0x86CD44);
++    pLoadIndices(m_EventIndices.data(), (const char*)0x86CD44);
  }
 diff --git a/source/game_sa/DecisionMakers/DecisionMakerTypesFileLoader.cpp b/source/game_sa/DecisionMakers/DecisionMakerTypesFileLoader.cpp
 index b132ce9..f35d1f7 100644
